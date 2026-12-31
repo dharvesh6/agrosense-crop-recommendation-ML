@@ -1,0 +1,228 @@
+{% extends "predictor/base.html" %}
+{% load crop_extras %}
+
+{% block title %}Batch CSV Inference — AgroSense ML{% endblock %}
+
+{% block content %}
+<div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+  <div>
+    <h1 class="font-display text-3xl font-extrabold tracking-tight text-slate-900">
+      Batch Soil Plot Analysis
+    </h1>
+    <p class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+      Upload a CSV containing multiple field plots to run vectorized batch predictions and download a complete report. Missing numeric cells are safely imputed.
+    </p>
+  </div>
+  <a href="{% url 'predictor:batch-sample' %}"
+     class="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-emerald-400 hover:text-emerald-700">
+    Download Sample CSV Template
+  </a>
+</div>
+
+<!-- Top Row: Upload Form + Recent Jobs -->
+<div class="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
+  <section class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm lg:col-span-7">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-display text-lg font-bold text-slate-900">Upload CSV</h2>
+      <span class="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-600">
+        Up to 10,000 rows · Max 5 MB
+      </span>
+    </div>
+    <p class="mt-1.5 text-xs text-slate-500">
+      Required columns: <code class="font-mono text-slate-700">N, P, K, temperature, humidity, ph, rainfall</code>
+    </p>
+
+    {% if error_message %}
+      <div class="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+        {{ error_message }}
+      </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data" class="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end">
+      {% csrf_token %}
+      <div class="flex-1">
+        <label for="{{ form.csv_file.id_for_label }}" class="block text-xs font-semibold text-slate-700">
+          {{ form.csv_file.label }}
+        </label>
+        <input type="file" name="csv_file" accept=".csv" required id="{{ form.csv_file.id_for_label }}"
+               class="mt-2 block w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-700" />
+        {% if form.csv_file.errors %}
+          <p class="mt-1 text-xs text-rose-600">{{ form.csv_file.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <button type="submit"
+              class="shrink-0 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700">
+        Run Batch Prediction
+      </button>
+    </form>
+  </section>
+
+  <section class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm lg:col-span-5">
+    <h2 class="font-display text-lg font-bold text-slate-900">Recent Batch Jobs</h2>
+    <p class="mt-1 text-xs text-slate-500">Latest CSV inference runs persisted to audit storage.</p>
+
+    {% if recent_jobs %}
+      <div class="mt-4 divide-y divide-slate-100 text-xs">
+        {% for job in recent_jobs %}
+          <div class="flex items-center justify-between gap-3 py-2.5">
+            <div class="min-w-0">
+              <p class="truncate font-semibold text-slate-800">{{ job.filename }}</p>
+              <p class="text-[11px] text-slate-400">{{ job.created_at|date:"Y-m-d H:i" }}</p>
+            </div>
+            <span class="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+              {{ job.succeeded_rows }}/{{ job.total_rows }} ok
+            </span>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="mt-6 text-xs text-slate-500">No batch jobs uploaded yet.</p>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Full-Width Results Section -->
+{% if batch_result %}
+  <section class="space-y-6">
+    <!-- Summary KPI Cards -->
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Rows Analyzed</p>
+        <p class="mt-2 font-display text-2xl font-extrabold text-slate-900">{{ batch_result.total_rows }}</p>
+      </div>
+      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Succeeded</p>
+        <p class="mt-2 font-display text-2xl font-extrabold text-emerald-700">{{ batch_result.succeeded_rows }} succeeded</p>
+      </div>
+      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Validation Errors</p>
+        <p class="mt-2 font-display text-2xl font-extrabold text-slate-900">{{ batch_result.failed_rows }}</p>
+      </div>
+      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Model Used</p>
+        <p class="mt-2 font-display text-lg font-bold text-slate-900">{{ batch_result.model_name }}</p>
+        <p class="text-xs text-slate-500">{{ batch_result.summary_counts|length }} crops predicted</p>
+      </div>
+    </div>
+
+    <!-- Results Card -->
+    <div class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="font-display text-xl font-bold text-slate-900">Prediction Preview</h2>
+          <p class="mt-1 text-xs text-slate-500">
+            {% if batch_result.total_rows > 50 %}
+              Showing first 50 of {{ batch_result.total_rows }} rows. Export the CSV for complete results and raw precision.
+            {% else %}
+              Showing all {{ batch_result.total_rows }} processed rows.
+            {% endif %}
+          </p>
+        </div>
+
+        {% if has_download %}
+          <a href="{% url 'predictor:batch-download' %}"
+             class="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800">
+            Download Predicted CSV
+          </a>
+        {% endif %}
+      </div>
+
+      {% if batch_result.summary_counts %}
+        <div class="mb-6 rounded-xl border border-slate-100 bg-slate-50/80 p-4">
+          <div class="mb-2.5 flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Top Predicted Crops
+            </span>
+            {% if batch_result.summary_counts|length > 8 %}
+              <button type="button" id="toggle-crops-btn"
+                      class="text-xs font-semibold text-emerald-700 hover:underline">
+                Show all {{ batch_result.summary_counts|length }} crops
+              </button>
+            {% endif %}
+          </div>
+          <div class="flex flex-wrap gap-2" id="crop-pills-container">
+            {% for crop, count in batch_result.summary_counts.items %}
+              <span class="crop-pill {% if forloop.counter > 8 %}hidden extra-crop-pill{% endif %} rounded-full border border-emerald-200/70 bg-white px-3 py-1 text-xs font-semibold capitalize text-emerald-800 shadow-2xs">
+                {{ crop }} <span class="ml-1 text-emerald-600 font-normal">{{ count }}</span>
+              </span>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm">
+          <thead>
+            <tr class="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <th class="py-3 pr-4 whitespace-nowrap">#</th>
+              <th class="py-3 px-3 whitespace-nowrap">N</th>
+              <th class="py-3 px-3 whitespace-nowrap">P</th>
+              <th class="py-3 px-3 whitespace-nowrap">K</th>
+              <th class="py-3 px-3 whitespace-nowrap">Temp (°C)</th>
+              <th class="py-3 px-3 whitespace-nowrap">Humidity (%)</th>
+              <th class="py-3 px-3 whitespace-nowrap">pH</th>
+              <th class="py-3 px-3 whitespace-nowrap">Rain (mm)</th>
+              <th class="py-3 px-3 whitespace-nowrap">Prediction</th>
+              <th class="py-3 pl-3 text-right whitespace-nowrap">Confidence</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 tabular-nums">
+            {% for row in batch_result.results|slice:":50" %}
+              <tr class="hover:bg-slate-50/70 transition">
+                <td class="py-3.5 pr-4 text-xs text-slate-400">{{ row.row_number }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.N|fmt_num:0 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.P|fmt_num:0 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.K|fmt_num:0 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.temperature|fmt_num:1 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.humidity|fmt_num:1 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.ph|fmt_num:2 }}</td>
+                <td class="py-3.5 px-3 text-slate-700 whitespace-nowrap">{{ row.inputs.rainfall|fmt_num:1 }}</td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  {% if row.status == "ok" %}
+                    <span class="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-800">
+                      {{ row.predicted_crop }}
+                    </span>
+                  {% else %}
+                    <span class="rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700" title="{{ row.error }}">
+                      Error: {{ row.error }}
+                    </span>
+                  {% endif %}
+                </td>
+                <td class="py-3.5 pl-3 text-right font-semibold text-slate-800 whitespace-nowrap">
+                  {% if row.confidence != None %}{{ row.confidence }}%{% else %}-{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+{% else %}
+  <section class="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center shadow-sm">
+    <h3 class="font-display text-lg font-bold text-slate-900">Upload a CSV to Preview Batch Predictions</h3>
+    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">
+      Need test data? Click <strong>Download Sample CSV Template</strong> above—it even includes a blank cell to demonstrate pipeline median imputation.
+    </p>
+  </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  const toggleBtn = document.getElementById("toggle-crops-btn");
+  if (toggleBtn) {
+    let expanded = false;
+    toggleBtn.addEventListener("click", () => {
+      expanded = !expanded;
+      document.querySelectorAll(".extra-crop-pill").forEach((el) => {
+        el.classList.toggle("hidden", !expanded);
+      });
+      toggleBtn.textContent = expanded
+        ? "Show top 8 only"
+        : `Show all {{ batch_result.summary_counts|length|default:0 }} crops`;
+    });
+  }
+</script>
+{% endblock %}
